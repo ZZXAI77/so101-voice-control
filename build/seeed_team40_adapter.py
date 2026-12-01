@@ -79,7 +79,8 @@ class RobotArm:
             if abs(remaining) <= 1.0:
                 return {"status": "completed", "action": "gripper", "target": target,
                         "measured": current, "segments": results}
-            next_target = current + max(-10.0, min(10.0, remaining))
+            # Stay below the 10% live limit after raw-position round trips.
+            next_target = current + max(-9.0, min(9.0, remaining))
             result = direct_control.execute({
                 "type": "gripper", "joint": "gripper", "motor": 6,
                 "target_percent": next_target, "unit": "percent",

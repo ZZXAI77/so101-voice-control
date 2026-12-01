@@ -266,7 +266,13 @@ def execute(action: dict) -> dict:
                 smooth = u * u * (3 - 2 * u)
                 bus.write2(item["id"], ADDR["goal"], unnormalize(start + (target - start) * smooth, joint, calibration))
                 time.sleep(1 / hz)
-            tolerance = 1.0 if joint == "gripper" else 0.75
+            tolerance = {
+                "shoulder_pan": 0.75,
+                "shoulder_lift": 1.5,
+                "elbow_flex": 2.0,
+                "wrist_flex": 1.5,
+                "gripper": 1.0,
+            }[joint]
             settle_deadline = time.monotonic() + 2.0
             while True:
                 measured = bus.positions()
