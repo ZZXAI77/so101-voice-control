@@ -17,7 +17,9 @@ SAFE_ACTIONS = {
         # Operator-verified physical directions from the prepared crouched pose:
         # motor 3 negative raises the arm, motor 4 negative continues the
         # previously verified wrist direction.  Motor 5 remains untouched.
-        "total_deltas": {"elbow_flex": -50.0, "wrist_flex": -40.0},
+        # Absolute endpoint taught interactively by the operator.  Absolute
+        # targets make the large voice command idempotent if it is repeated.
+        "targets": {"elbow_flex": 26.0, "wrist_flex": -3.5},
         "gripper_target": 90.0,
         "segments": 5,
     },
@@ -90,8 +92,7 @@ class RobotArm:
         """Preflight a large move, then execute it through guarded 10° segments."""
         start = direct_control.read_state()["positions"]
         calibration = direct_control.load_calibration()
-        totals = spec["total_deltas"]
-        final = {joint: start[joint] + delta for joint, delta in totals.items()}
+        final = dict(spec["targets"])
         final["gripper"] = spec["gripper_target"]
 
         # Validate every final target before sending the first motor write.  All
@@ -108,26 +109,38 @@ class RobotArm:
         for index in range(1, count + 1):
             # Distribute both joints over the same five-segment timeline so
             # the elbow, wrist and gripper continue moving together.
-            deltas = {}
-            for joint, total in totals.items():
-                previous = total * (index - 1) / count
-                current = total * index / count
-                delta = current - previous
-                if abs(delta) > 1e-9:
-                    deltas[joint] = delta
-            gripper_target = gripper_start + (
+            intended = {
+                joint: start[joint] + (target - start[joint]) * index / count
+                for joint, target in spec["targets"].items()
+            }
+            intended_gripper = gripper_start + (
                 spec["gripper_target"] - gripper_start
             ) * index / count
-            results.append(
-                direct_control.execute_coordinated(
-                    deltas, gripper_target=gripper_target
-                )
-            )
+            for attempt in range(2):
+                measured = direct_control.read_state()["positions"]
+                deltas = {
+                    joint: target - measured[joint]
+                    for joint, target in intended.items()
+                }
+                try:
+                    result = direct_control.execute_coordinated(
+                        deltas, gripper_target=intended_gripper
+                    )
+                    results.append(result)
+                    break
+                except RuntimeError:
+                    if attempt:
+                        raise
+                    print(
+                        f"[Team40Adapter] Segment {index} needs feedback correction; retrying once"
+                    )
+            else:  # pragma: no cover - the loop either breaks or raises
+                raise RuntimeError("Segment correction did not complete.")
         return {
             "status": "completed",
             "type": "segmented_coordinated",
             "segments": results,
-            "requested_total_deltas": totals,
+            "targets": spec["targets"],
             "gripper_target": spec["gripper_target"],
             "final": results[-1]["positions"],
             "torque": "holding",
