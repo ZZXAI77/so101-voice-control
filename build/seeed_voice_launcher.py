@@ -1,0 +1,70 @@
+"""Run the unmodified Seeed voice_arm pipeline with the Team 40 adapter."""
+
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+import runpy
+import sys
+
+import seeed_team40_adapter
+import seeed_windows_tts
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_SEEED = ROOT.parent / "seeed-lerobot-voice"
+
+
+def voice_dir(repo: Path) -> Path:
+    path = repo.resolve() / "examples" / "voice_arm"
+    required = {"pipeline.py", "wakeword.py", "audio_recorder.py", "stt.py", "llm.py", "tts.py"}
+    if not path.is_dir() or not required.issubset({item.name for item in path.iterdir()}):
+        raise RuntimeError(f"Unmodified Seeed voice_arm checkout not found at {path}")
+    return path
+
+
+def run_voice(repo: Path) -> None:
+    path = voice_dir(repo)
+    # Keep Seeed source untouched. Its pipeline imports `robot_arm`; inject the
+    # Team 40 implementation only in memory for this process.
+    sys.modules["robot_arm"] = seeed_team40_adapter
+    if os.name == "nt":
+        sys.modules["tts"] = seeed_windows_tts
+    sys.path.insert(0, str(path))
+    runpy.run_path(str(path / "pipeline.py"), run_name="__main__")
+
+
+def main() -> None:
+    try:
+        from dotenv import load_dotenv
+        load_dotenv(ROOT / ".env")
+    except ImportError:
+        pass
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--seeed-repo", type=Path, default=DEFAULT_SEEED)
+    parser.add_argument("--check", action="store_true", help="Verify checkout and robot without motion")
+    parser.add_argument("--action", choices=sorted(seeed_team40_adapter.SAFE_ACTIONS))
+    parser.add_argument("--voice", action="store_true", help="Run Seeed wake-word voice pipeline")
+    args = parser.parse_args()
+    path = voice_dir(args.seeed_repo)
+    print(f"[Launcher] Unmodified Seeed workflow: {path}")
+    if args.check:
+        arm = seeed_team40_adapter.get_arm()
+        print(f"[Launcher] Team 40 ready: {arm.get_observation()}")
+        return
+    if args.action:
+        arm = seeed_team40_adapter.get_arm()
+        if not arm.send_action(args.action):
+            raise SystemExit(1)
+        print(f"[Launcher] Result: {arm.last_result}")
+        return
+    if args.voice:
+        if not os.getenv("GROQ_API_KEY"):
+            raise SystemExit("Set GROQ_API_KEY before starting the unmodified Seeed voice pipeline.")
+        run_voice(args.seeed_repo)
+        return
+    parser.error("choose --check, --action, or --voice")
+
+
+if __name__ == "__main__":
+    main()

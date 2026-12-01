@@ -98,4 +98,27 @@ The supervised live limit is 10° for an arm joint and 10% for the gripper per c
 .venv/bin/python -m unittest discover -s tests
 ```
 
+## Seeed wake-word workflow with the Team 40 arm
+
+The unmodified Seeed LeRobot checkout lives beside this repository in
+`../seeed-lerobot-voice`. The launcher injects the verified Team 40 hardware
+adapter in memory, so Seeed's author-specific calibration and poses are never
+written to this arm.
+
+```powershell
+# Read-only checkout and arm verification
+..\.venv-seeed-voice\Scripts\python.exe build\seeed_voice_launcher.py --check
+
+# Direct action-name test without speech
+..\.venv-seeed-voice\Scripts\python.exe build\seeed_voice_launcher.py --action turn_around
+
+# Full unmodified Hey Jarvis → Groq STT/LLM → Team 40 action loop
+..\.venv-seeed-voice\Scripts\python.exe build\seeed_voice_launcher.py --voice
+```
+
+Set `GROQ_API_KEY` in the ignored local `.env` before voice mode. Initially
+approved actions are `turn_around`, `gripper_open`, `gripper_half`, and
+`gripper_close`. The author-specific `home`, `pickup_mode`, and `wave_hi` poses
+remain blocked until Team 40 trajectories are taught and approved.
+
 A fresh clone skips the tests that require the reviewed upstream driver source snapshot. See [third-party sources](THIRD_PARTY.md) for patch provenance and the [browser interface guide](docs/2026-11-04_control-interface.md) for its controls.
