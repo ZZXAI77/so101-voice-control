@@ -90,7 +90,7 @@ Preview mode cannot write motor registers. Live mode requires the operator at th
 .\.venv\Scripts\python.exe build\direct_voice_ui.py --live
 ```
 
-First-stage live limits are 5° for an arm joint and 10% for the gripper per command. Motor 5 remains excluded from live direct motion. Only one program may own the serial port, and the trained vision policy must not run at the same time.
+The supervised live limit is 10° for an arm joint and 10% for the gripper per command. Motor 5 remains excluded from live direct motion. Only one program may own the serial port, and the trained vision policy must not run at the same time.
 
 ## Offline checks
 

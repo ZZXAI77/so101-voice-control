@@ -14,7 +14,7 @@ from voice_toggle import Recorder
 
 ROOT = readiness.ROOT
 VOICE_PROMPT = (
-    "SO-101 robot command. Motor one positive five degrees. "
+    "SO-101 robot command. Motor one negative ten degrees. "
     "Motor three negative two degrees. Gripper open to fifty percent. "
     "Vocabulary: motor, gripper, positive, negative, degrees, percent."
 )

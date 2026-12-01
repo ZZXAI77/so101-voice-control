@@ -238,7 +238,7 @@ def execute(action: dict) -> dict:
     if joint == "wrist_roll":
         raise ValueError("Motor five remains unpowered to preserve the trained grasp policy.")
     calibration = load_calibration()
-    limit = 10 if joint == "gripper" else 5
+    limit = 10
     with Bus(calibration) as bus:
         current = bus.positions()
         target = action["target_percent"] if joint == "gripper" else current[joint] + action["delta_degrees"]

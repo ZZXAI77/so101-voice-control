@@ -88,7 +88,7 @@ class GuardedExecutionTests(unittest.TestCase):
 
     def test_live_limit_rejects_before_any_write(self):
         with self.assertRaisesRegex(ValueError, "live limit"):
-            direct.execute({"type": "relative", "joint": "shoulder_pan", "delta_degrees": 6})
+            direct.execute({"type": "relative", "joint": "shoulder_pan", "delta_degrees": 11})
         self.assertFalse([item for item in self.instances[0].writes if item[0].startswith("write")])
 
     def test_wrist_roll_is_rejected_before_opening_bus(self):
@@ -96,10 +96,10 @@ class GuardedExecutionTests(unittest.TestCase):
             direct.execute({"type": "relative", "joint": "wrist_roll", "delta_degrees": 1})
         self.assertEqual(self.instances, [])
 
-    def test_small_move_never_writes_motor_five(self):
-        result = direct.execute({"type": "relative", "joint": "shoulder_pan", "delta_degrees": 2})
+    def test_ten_degree_move_never_writes_motor_five(self):
+        result = direct.execute({"type": "relative", "joint": "shoulder_pan", "delta_degrees": 10})
         writes = [item for item in self.instances[0].writes if item[0].startswith("write")]
-        self.assertEqual(result["target"], 2)
+        self.assertAlmostEqual(result["target"], 10, delta=.1)
         self.assertNotIn(5, [item[1] for item in writes])
         first_torque = next(i for i, item in enumerate(writes) if item[0] == "write1")
         self.assertTrue(all(item[0] == "write2" for item in writes[:first_torque]))
