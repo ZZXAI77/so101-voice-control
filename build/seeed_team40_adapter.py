@@ -13,7 +13,7 @@ SAFE_ACTIONS = {
     # On Team 40, turn_around is deliberately a visible relative base nudge.
     "turn_around": {"kind": "relative", "joint": "shoulder_pan", "delta": 10.0},
     "stand_up_open": {
-        "kind": "segmented_coordinated",
+        "kind": "large_coordinated",
         # Operator-verified physical directions from the prepared crouched pose:
         # motor 3 negative raises the arm, motor 4 negative continues the
         # previously verified wrist direction.  Motor 5 remains untouched.
@@ -21,7 +21,7 @@ SAFE_ACTIONS = {
         # targets make the large voice command idempotent if it is repeated.
         "targets": {"elbow_flex": 26.0, "wrist_flex": -3.5},
         "gripper_target": 90.0,
-        "segments": 5,
+        "duration": 4.0,
     },
 }
 
@@ -64,8 +64,11 @@ class RobotArm:
             print(f"[Team40Adapter] Unknown action: {action!r}")
             return False
         try:
-            if spec["kind"] == "segmented_coordinated":
-                self.last_result = self._move_segmented_coordinated(spec)
+            if spec["kind"] == "large_coordinated":
+                self.last_result = direct_control.execute_coordinated_targets(
+                    {**spec["targets"], "gripper": spec["gripper_target"]},
+                    duration=spec["duration"],
+                )
             elif spec["kind"] == "coordinated":
                 self.last_result = direct_control.execute_coordinated(
                     spec["deltas"], gripper_target=spec["gripper_target"]
@@ -87,64 +90,6 @@ class RobotArm:
             self.last_result = {"status": "error", "action": action, "error": str(exc)}
             print(f"[Team40Adapter] Failed {action!r}: {exc}")
             return False
-
-    def _move_segmented_coordinated(self, spec: dict) -> dict:
-        """Preflight a large move, then execute it through guarded 10° segments."""
-        start = direct_control.read_state()["positions"]
-        calibration = direct_control.load_calibration()
-        final = dict(spec["targets"])
-        final["gripper"] = spec["gripper_target"]
-
-        # Validate every final target before sending the first motor write.  All
-        # segments are monotonic, so valid start and final points bound them.
-        for joint, target in final.items():
-            raw = direct_control.unnormalize(target, joint, calibration)
-            item = calibration[joint]
-            if not item["range_min"] + 20 <= raw <= item["range_max"] - 20:
-                raise ValueError(f"Final segmented target for {joint} is too close to its physical limit.")
-
-        count = spec["segments"]
-        gripper_start = start["gripper"]
-        results = []
-        for index in range(1, count + 1):
-            # Distribute both joints over the same five-segment timeline so
-            # the elbow, wrist and gripper continue moving together.
-            intended = {
-                joint: start[joint] + (target - start[joint]) * index / count
-                for joint, target in spec["targets"].items()
-            }
-            intended_gripper = gripper_start + (
-                spec["gripper_target"] - gripper_start
-            ) * index / count
-            for attempt in range(2):
-                measured = direct_control.read_state()["positions"]
-                deltas = {
-                    joint: target - measured[joint]
-                    for joint, target in intended.items()
-                }
-                try:
-                    result = direct_control.execute_coordinated(
-                        deltas, gripper_target=intended_gripper
-                    )
-                    results.append(result)
-                    break
-                except RuntimeError:
-                    if attempt:
-                        raise
-                    print(
-                        f"[Team40Adapter] Segment {index} needs feedback correction; retrying once"
-                    )
-            else:  # pragma: no cover - the loop either breaks or raises
-                raise RuntimeError("Segment correction did not complete.")
-        return {
-            "status": "completed",
-            "type": "segmented_coordinated",
-            "segments": results,
-            "targets": spec["targets"],
-            "gripper_target": spec["gripper_target"],
-            "final": results[-1]["positions"],
-            "torque": "holding",
-        }
 
     def _move_gripper_to(self, target: float) -> dict:
         results = []

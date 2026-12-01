@@ -27,64 +27,19 @@ class SeeedAdapterTests(unittest.TestCase):
         action = execute.call_args.args[0]
         self.assertEqual((action["joint"], action["delta_degrees"]), ("shoulder_pan", 10.0))
 
-    def test_stand_up_open_uses_five_guarded_coordinated_segments(self):
-        positions = dict(self.state["positions"])
-
-        def read_state():
-            return {"status": "read_only", "port": "COM5", "positions": dict(positions)}
-
-        def execute(deltas, *, gripper_target):
-            for joint, delta in deltas.items():
-                positions[joint] += delta
-            positions["gripper"] = gripper_target
-            return {"status": "completed", "positions": dict(positions)}
-
-        with mock.patch.object(adapter.direct_control, "read_state", side_effect=read_state), \
-             mock.patch.object(adapter.direct_control, "load_calibration", return_value={
-                 name: {"range_min": 0, "range_max": 4095} for name in self.state["positions"]
-             }), \
-             mock.patch.object(adapter.direct_control, "unnormalize", return_value=2000), \
-             mock.patch.object(adapter.direct_control, "execute_coordinated",
-                               side_effect=execute) as execute_mock:
+    def test_stand_up_open_uses_one_large_continuous_trajectory(self):
+        with mock.patch.object(adapter.direct_control, "read_state", return_value=self.state), \
+             mock.patch.object(
+                 adapter.direct_control,
+                 "execute_coordinated_targets",
+                 return_value={"status": "completed", "type": "large_coordinated"},
+             ) as execute:
             arm = adapter.RobotArm()
             self.assertTrue(arm.send_action("stand_up_open"))
-        self.assertEqual(execute_mock.call_count, 5)
-        self.assertAlmostEqual(positions["elbow_flex"], 26.0)
-        self.assertAlmostEqual(positions["wrist_flex"], -3.5)
-        self.assertEqual(execute_mock.call_args_list[-1].kwargs["gripper_target"], 90.0)
-
-    def test_stand_up_open_corrects_one_loaded_segment(self):
-        positions = {
-            **self.state["positions"], "elbow_flex": 76.0,
-            "wrist_flex": 36.5, "gripper": 5.0,
-        }
-        calls = 0
-
-        def read_state():
-            return {"status": "read_only", "port": "COM5", "positions": dict(positions)}
-
-        def execute(deltas, *, gripper_target):
-            nonlocal calls
-            calls += 1
-            fraction = 0.7 if calls == 1 else 1.0
-            for joint, delta in deltas.items():
-                positions[joint] += delta * fraction
-            positions["gripper"] += (gripper_target - positions["gripper"]) * fraction
-            if calls == 1:
-                raise RuntimeError("did not settle")
-            return {"status": "completed", "positions": dict(positions)}
-
-        with mock.patch.object(adapter.direct_control, "read_state", side_effect=read_state), \
-             mock.patch.object(adapter.direct_control, "load_calibration", return_value={
-                 name: {"range_min": 0, "range_max": 4095} for name in positions
-             }), \
-             mock.patch.object(adapter.direct_control, "unnormalize", return_value=2000), \
-             mock.patch.object(adapter.direct_control, "execute_coordinated", side_effect=execute):
-            self.assertTrue(adapter.RobotArm().send_action("stand_up_open"))
-        self.assertEqual(calls, 6)
-        self.assertAlmostEqual(positions["elbow_flex"], 26.0)
-        self.assertAlmostEqual(positions["wrist_flex"], -3.5)
-        self.assertAlmostEqual(positions["gripper"], 90.0)
+        execute.assert_called_once_with(
+            {"elbow_flex": 26.0, "wrist_flex": -3.5, "gripper": 90.0},
+            duration=4.0,
+        )
 
     def test_author_specific_poses_remain_blocked(self):
         with mock.patch.object(adapter.direct_control, "read_state", return_value=self.state), \

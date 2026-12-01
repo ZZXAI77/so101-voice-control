@@ -122,6 +122,17 @@ class GuardedExecutionTests(unittest.TestCase):
         )
         self.assertEqual(result["type"], "coordinated")
 
+    def test_large_absolute_move_uses_one_shared_trajectory(self):
+        result = direct.execute_coordinated_targets(
+            {"elbow_flex": -50, "wrist_flex": -40, "gripper": 90},
+            duration=4.0,
+        )
+        frames = [item for item in self.instances[0].writes if item[0] == "sync_goals"]
+        self.assertEqual(len(frames), 120)
+        self.assertEqual(set(frames[-1][1]), {"elbow_flex", "wrist_flex", "gripper"})
+        self.assertEqual(result["type"], "large_coordinated")
+        self.assertAlmostEqual(result["measured"]["elbow_flex"], -50, delta=.1)
+
 
 class ConfirmedWriteTests(unittest.TestCase):
     def bus(self, write_results, read_value):

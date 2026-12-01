@@ -319,6 +319,100 @@ def execute_coordinated(deltas: dict[str, float], gripper_target: float | None =
             raise
 
 
+def execute_coordinated_targets(targets: dict[str, float], duration: float = 4.0) -> dict:
+    """Run one continuous, preflighted large-amplitude absolute trajectory."""
+    if not targets:
+        raise ValueError("A large coordinated move needs at least one target.")
+    if "wrist_roll" in targets or any(joint not in CONTROLLED for joint in targets):
+        raise ValueError("The large coordinated move contains an unavailable joint.")
+    if any(not math.isfinite(value) for value in targets.values()):
+        raise ValueError("Every large coordinated target must be finite.")
+    if "gripper" in targets and not 0 <= targets["gripper"] <= 100:
+        raise ValueError("Gripper target must be between 0 and 100 percent.")
+    if not math.isfinite(duration) or not 2.0 <= duration <= 10.0:
+        raise ValueError("Large coordinated duration must be between 2 and 10 seconds.")
+
+    calibration = load_calibration()
+    with Bus(calibration) as bus:
+        current = bus.positions()
+        raw_targets = {
+            joint: unnormalize(value, joint, calibration)
+            for joint, value in targets.items()
+        }
+        # This is the essential boundary guard.  Large angular travel is
+        # allowed, but no target may approach a calibrated hardware endpoint.
+        for joint, raw in raw_targets.items():
+            item = calibration[joint]
+            if not item["range_min"] + 20 <= raw <= item["range_max"] - 20:
+                raise ValueError(f"Large coordinated target for {joint} is too close to its physical limit.")
+
+        for name in CONTROLLED:
+            motor = calibration[name]["id"]
+            bus.write2(motor, ADDR["goal"], bus.read2(motor, ADDR["present"]))
+        for name in CONTROLLED:
+            motor = calibration[name]["id"]
+            if bus.read1(motor, ADDR["torque"]) == 0:
+                bus.write1(motor, ADDR["torque"], 1)
+
+        hz = 30
+        frames = math.ceil(duration * hz)
+        try:
+            for step in range(1, frames + 1):
+                u = step / frames
+                smooth = u * u * (3 - 2 * u)
+                frame = {
+                    joint: unnormalize(
+                        current[joint] + (target - current[joint]) * smooth,
+                        joint,
+                        calibration,
+                    )
+                    for joint, target in targets.items()
+                }
+                bus.sync_goals(frame)
+                time.sleep(1 / hz)
+
+            deadline = time.monotonic() + 4.0
+            while True:
+                measured = bus.positions()
+                errors = {
+                    joint: measured[joint] - target
+                    for joint, target in targets.items()
+                }
+                tolerances = {
+                    joint: max(
+                        _tolerance(joint),
+                        3.5 if joint == "elbow_flex" else 2.5 if joint == "wrist_flex" else 0.0,
+                    )
+                    for joint in targets
+                }
+                if all(abs(errors[joint]) <= tolerances[joint] for joint in targets):
+                    break
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(
+                        "Large coordinated endpoint did not settle within tolerance; torque remains holding."
+                    )
+                time.sleep(0.05)
+            return {
+                "status": "completed",
+                "type": "large_coordinated",
+                "duration_seconds": duration,
+                "start": {joint: current[joint] for joint in targets},
+                "target": dict(targets),
+                "measured": {joint: measured[joint] for joint in targets},
+                "actual_delta": {
+                    joint: measured[joint] - current[joint] for joint in targets
+                },
+                "target_error": errors,
+                "positions": measured,
+                "torque": "holding",
+            }
+        except BaseException:
+            for name in CONTROLLED:
+                motor = calibration[name]["id"]
+                bus.write2(motor, ADDR["goal"], bus.read2(motor, ADDR["present"]))
+            raise
+
+
 def execute(action: dict) -> dict:
     if action["type"] == "release":
         return release_torque()
