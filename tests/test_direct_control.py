@@ -100,6 +100,8 @@ class GuardedExecutionTests(unittest.TestCase):
         result = direct.execute({"type": "relative", "joint": "shoulder_pan", "delta_degrees": 10})
         writes = [item for item in self.instances[0].writes if item[0].startswith("write")]
         self.assertAlmostEqual(result["target"], 10, delta=.1)
+        self.assertAlmostEqual(result["actual_delta"], 10, delta=.1)
+        self.assertAlmostEqual(result["target_error"], 0, delta=.1)
         self.assertNotIn(5, [item[1] for item in writes])
         first_torque = next(i for i, item in enumerate(writes) if item[0] == "write1")
         self.assertTrue(all(item[0] == "write2" for item in writes[:first_torque]))

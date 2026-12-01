@@ -266,12 +266,21 @@ def execute(action: dict) -> dict:
                 smooth = u * u * (3 - 2 * u)
                 bus.write2(item["id"], ADDR["goal"], unnormalize(start + (target - start) * smooth, joint, calibration))
                 time.sleep(1 / hz)
-            measured = bus.positions()
-            tolerance = 2.0 if joint == "gripper" else 1.5
-            if abs(measured[joint] - target) > tolerance:
-                raise RuntimeError("Target was not confirmed by measured feedback; torque remains holding.")
+            tolerance = 1.0 if joint == "gripper" else 0.35
+            settle_deadline = time.monotonic() + 2.0
+            while True:
+                measured = bus.positions()
+                if abs(measured[joint] - target) <= tolerance:
+                    break
+                if time.monotonic() >= settle_deadline:
+                    raise RuntimeError(
+                        "Target was not confirmed within the settling tolerance; torque remains holding."
+                    )
+                time.sleep(0.05)
             return {"status": "completed", "joint": joint, "start": start, "target": target,
-                    "measured": measured[joint], "positions": measured, "torque": "holding"}
+                    "measured": measured[joint], "actual_delta": measured[joint] - start,
+                    "target_error": measured[joint] - target,
+                    "positions": measured, "torque": "holding"}
         except BaseException:
             # Hold the latest measured pose instead of sending another movement.
             for name in CONTROLLED:
