@@ -20,7 +20,8 @@ class ChannelConfigurationTests(unittest.TestCase):
             root = Path(directory)
             (root / '.env').write_text(
                 f'CYBERWAVE_TWIN_UUID={twin}\nCYBERWAVE_API_KEY=client-key\n'
-                f'CYBERWAVE_WORKSPACE_ID=client-workspace\nCYBERWAVE_EDGE_CONFIG_DIR={root / "absent"}\n'
+                f'CYBERWAVE_WORKSPACE_ID=client-workspace\nCYBERWAVE_EDGE_CONFIG_DIR={root / "absent"}\n',
+                encoding='utf-8',
             )
             sdk = Mock()
             with patch.object(robot, 'ROOT', root), patch.dict(os.environ, {}, clear=True), \
