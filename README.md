@@ -112,11 +112,11 @@ written to this arm.
 # Direct action-name test without speech
 ..\.venv-seeed-voice\Scripts\python.exe build\seeed_voice_launcher.py --action turn_around
 
-# Full unmodified Hey Jarvis → Groq STT/LLM → Team 40 action loop
+# Hey Jarvis → local Whisper → xAI/Grok → Team 40 action loop
 ..\.venv-seeed-voice\Scripts\python.exe build\seeed_voice_launcher.py --voice
 ```
 
-Set `GROQ_API_KEY` in the ignored local `.env` before voice mode. Initially
+Set a newly rotated `XAI_API_KEY` in the ignored local `.env` before voice mode. Initially
 approved actions are `turn_around`, `gripper_open`, `gripper_half`, and
 `gripper_close`. The author-specific `home`, `pickup_mode`, and `wave_hi` poses
 remain blocked until Team 40 trajectories are taught and approved.

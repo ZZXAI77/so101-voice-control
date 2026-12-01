@@ -9,7 +9,9 @@ import runpy
 import sys
 
 import seeed_team40_adapter
+import seeed_local_stt
 import seeed_windows_tts
+import seeed_xai_llm
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SEEED = ROOT.parent / "seeed-lerobot-voice"
@@ -28,8 +30,13 @@ def run_voice(repo: Path) -> None:
     # Keep Seeed source untouched. Its pipeline imports `robot_arm`; inject the
     # Team 40 implementation only in memory for this process.
     sys.modules["robot_arm"] = seeed_team40_adapter
+    sys.modules["stt"] = seeed_local_stt
+    sys.modules["llm"] = seeed_xai_llm
     if os.name == "nt":
         sys.modules["tts"] = seeed_windows_tts
+    # Seeed's unmodified config requires this variable during import. Its Groq
+    # clients are not imported because local STT/xAI/TTS modules are injected.
+    os.environ.setdefault("GROQ_API_KEY", "unused-local-adapters")
     sys.path.insert(0, str(path))
     runpy.run_path(str(path / "pipeline.py"), run_name="__main__")
 
@@ -59,8 +66,8 @@ def main() -> None:
         print(f"[Launcher] Result: {arm.last_result}")
         return
     if args.voice:
-        if not os.getenv("GROQ_API_KEY"):
-            raise SystemExit("Set GROQ_API_KEY before starting the unmodified Seeed voice pipeline.")
+        if not os.getenv("XAI_API_KEY"):
+            raise SystemExit("Set a newly rotated XAI_API_KEY before starting voice mode.")
         run_voice(args.seeed_repo)
         return
     parser.error("choose --check, --action, or --voice")
