@@ -143,16 +143,21 @@ class Bus:
 
     def __enter__(self):
         try:
-            if not self.handler.openPort() or not self.handler.setBaudRate(1_000_000):
+            # PortHandler defaults to 1 Mbps. openPort() already applies that
+            # baud rate; calling setBaudRate() again closes and reopens the same
+            # Windows handle and can leave the SDK with a missing serial object.
+            if not self.handler.openPort():
                 raise RuntimeError(f"Cannot open {self.port} at 1 Mbps.")
             self.verify()
             return self
         except BaseException:
-            self.handler.closePort()
+            if getattr(self.handler, "ser", None) is not None:
+                self.handler.closePort()
             raise
 
     def __exit__(self, *_):
-        self.handler.closePort()
+        if getattr(self.handler, "ser", None) is not None:
+            self.handler.closePort()
 
     def read1(self, motor: int, address: int) -> int:
         value, comm, error = self.packet.read1ByteTxRx(self.handler, motor, address)
