@@ -9,9 +9,9 @@ import runpy
 import sys
 
 import seeed_team40_adapter
+import seeed_local_llm
 import seeed_local_stt
 import seeed_windows_tts
-import seeed_xai_llm
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SEEED = ROOT.parent / "seeed-lerobot-voice"
@@ -27,11 +27,16 @@ def voice_dir(repo: Path) -> Path:
 
 def run_voice(repo: Path) -> None:
     path = voice_dir(repo)
+    os.environ["LLM_MODEL"] = "offline-safe-rules"
+    os.environ["STT_MODEL"] = "local-whisper.cpp"
+    os.environ["TTS_VOICE"] = "Windows local"
+    os.environ["ARM_PORT"] = "COM5 via Team40 adapter"
+    os.environ["ARM_ID"] = "team40-approved"
     # Keep Seeed source untouched. Its pipeline imports `robot_arm`; inject the
     # Team 40 implementation only in memory for this process.
     sys.modules["robot_arm"] = seeed_team40_adapter
     sys.modules["stt"] = seeed_local_stt
-    sys.modules["llm"] = seeed_xai_llm
+    sys.modules["llm"] = seeed_local_llm
     if os.name == "nt":
         sys.modules["tts"] = seeed_windows_tts
     # Seeed's unmodified config requires this variable during import. Its Groq
@@ -66,8 +71,6 @@ def main() -> None:
         print(f"[Launcher] Result: {arm.last_result}")
         return
     if args.voice:
-        if not os.getenv("XAI_API_KEY"):
-            raise SystemExit("Set a newly rotated XAI_API_KEY before starting voice mode.")
         run_voice(args.seeed_repo)
         return
     parser.error("choose --check, --action, or --voice")

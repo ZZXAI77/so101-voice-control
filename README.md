@@ -112,13 +112,14 @@ written to this arm.
 # Direct action-name test without speech
 ..\.venv-seeed-voice\Scripts\python.exe build\seeed_voice_launcher.py --action turn_around
 
-# Hey Jarvis → local Whisper → xAI/Grok → Team 40 action loop
+# Fully local Hey Jarvis → Whisper → safe parser → Team 40 action loop
 ..\.venv-seeed-voice\Scripts\python.exe build\seeed_voice_launcher.py --voice
 ```
 
-Set a newly rotated `XAI_API_KEY` in the ignored local `.env` before voice mode. Initially
-approved actions are `turn_around`, `gripper_open`, `gripper_half`, and
-`gripper_close`. The author-specific `home`, `pickup_mode`, and `wave_hi` poses
-remain blocked until Team 40 trajectories are taught and approved.
+Voice mode needs no API key or cloud account. It accepts exact commands such as
+`Motor one negative ten degrees` plus the approved actions `turn_around`,
+`gripper_open`, `gripper_half`, and `gripper_close`. The author-specific `home`,
+`pickup_mode`, and `wave_hi` poses remain blocked until Team 40 trajectories are
+taught and approved.
 
 A fresh clone skips the tests that require the reviewed upstream driver source snapshot. See [third-party sources](THIRD_PARTY.md) for patch provenance and the [browser interface guide](docs/2026-11-04_control-interface.md) for its controls.

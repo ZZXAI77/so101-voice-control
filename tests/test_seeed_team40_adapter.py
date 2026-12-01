@@ -7,6 +7,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "build"))
 import seeed_team40_adapter as adapter
+import seeed_local_llm as local_llm
 
 
 class SeeedAdapterTests(unittest.TestCase):
@@ -38,6 +39,32 @@ class SeeedAdapterTests(unittest.TestCase):
              mock.patch.object(adapter.direct_control, "execute") as execute:
             self.assertFalse(adapter.RobotArm().send_action("dance"))
         execute.assert_not_called()
+
+    def test_exact_voice_command_uses_strict_executor(self):
+        with mock.patch.object(adapter.direct_control, "read_state", return_value=self.state), \
+             mock.patch.object(adapter.direct_control, "execute", return_value={"status": "completed"}) as execute:
+            arm = adapter.RobotArm()
+            self.assertTrue(arm.send_action("direct:Motor one negative ten degrees."))
+        action = execute.call_args.args[0]
+        self.assertEqual((action["joint"], action["delta_degrees"]), ("shoulder_pan", -10))
+
+
+class LocalSelectorTests(unittest.TestCase):
+    def test_exact_motor_command(self):
+        result = local_llm.chat("Motor one negative ten degrees.")
+        self.assertEqual(result["action"], "direct:Motor one negative ten degrees.")
+
+    def test_named_actions(self):
+        cases = {
+            "Please turn around": "turn_around",
+            "Open the gripper": "gripper_open",
+            "Set the gripper halfway": "gripper_half",
+            "Close the gripper": "gripper_close",
+            "Dance for me": "none",
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(local_llm.chat(text)["action"], expected)
 
 
 if __name__ == "__main__":

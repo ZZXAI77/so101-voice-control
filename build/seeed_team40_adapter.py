@@ -35,6 +35,16 @@ class RobotArm:
         return self._connected
 
     def send_action(self, action: str) -> bool:
+        if action.startswith("direct:"):
+            try:
+                parsed = direct_control.parse_command(action.removeprefix("direct:"))
+                self.last_result = direct_control.execute(parsed)
+                print(f"[Team40Adapter] Completed exact command: {self.last_result}")
+                return True
+            except (OSError, RuntimeError, ValueError) as exc:
+                self.last_result = {"status": "error", "action": action, "error": str(exc)}
+                print(f"[Team40Adapter] Failed exact command: {exc}")
+                return False
         if action in BLOCKED_ACTIONS:
             print(f"[Team40Adapter] BLOCKED {action!r}: {BLOCKED_ACTIONS[action]}")
             return False
