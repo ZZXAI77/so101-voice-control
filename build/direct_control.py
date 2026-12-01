@@ -167,14 +167,36 @@ class Bus:
         return value
 
     def write1(self, motor: int, address: int, value: int) -> None:
-        comm, error = self.packet.write1ByteTxRx(self.handler, motor, address, value)
-        if comm != 0 or error != 0:
-            raise RuntimeError(f"Motor {motor} write failed: comm={comm}, error={error}.")
+        self._write_confirmed(1, motor, address, value)
 
     def write2(self, motor: int, address: int, value: int) -> None:
-        comm, error = self.packet.write2ByteTxRx(self.handler, motor, address, value)
-        if comm != 0 or error != 0:
-            raise RuntimeError(f"Motor {motor} write failed: comm={comm}, error={error}.")
+        self._write_confirmed(2, motor, address, value)
+
+    def _write_confirmed(self, size: int, motor: int, address: int, value: int) -> None:
+        """Retry an idempotent register write, accepting verified timeout writes.
+
+        Feetech can apply a write but miss the return status packet. A readback
+        distinguishes that case from a write that genuinely did not arrive.
+        """
+        write = self.packet.write1ByteTxRx if size == 1 else self.packet.write2ByteTxRx
+        read = self.read1 if size == 1 else self.read2
+        last = (0, 0)
+        for attempt in range(3):
+            comm, error = write(self.handler, motor, address, value)
+            last = (comm, error)
+            if comm == 0 and error == 0:
+                return
+            try:
+                if error == 0 and read(motor, address) == value:
+                    return
+            except RuntimeError:
+                pass
+            if attempt < 2:
+                time.sleep(0.02)
+        detail = self.packet.getTxRxResult(last[0]) if last[0] else f"device error {last[1]}"
+        raise RuntimeError(
+            f"Motor {motor} register {address} write was not confirmed after 3 attempts: {detail}."
+        )
 
     def verify(self) -> None:
         for joint in JOINTS:
@@ -232,7 +254,9 @@ def execute(action: dict) -> dict:
             motor = calibration[name]["id"]
             bus.write2(motor, ADDR["goal"], bus.read2(motor, ADDR["present"]))
         for name in CONTROLLED:
-            bus.write1(calibration[name]["id"], ADDR["torque"], 1)
+            motor = calibration[name]["id"]
+            if bus.read1(motor, ADDR["torque"]) == 0:
+                bus.write1(motor, ADDR["torque"], 1)
         start = current[joint]
         duration, hz = max(1.0, 1.5 * abs(target - start) / 10), 20
         began = time.monotonic()

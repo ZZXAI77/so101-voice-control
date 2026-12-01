@@ -66,6 +66,9 @@ class GuardedExecutionTests(unittest.TestCase):
                 joint = direct.JOINTS[motor - 1]
                 return self.raw[joint]
 
+            def read1(self, motor, address):
+                return 0
+
             def write1(self, motor, address, value):
                 self.writes.append(("write1", motor, address, value))
 
@@ -100,6 +103,37 @@ class GuardedExecutionTests(unittest.TestCase):
         self.assertNotIn(5, [item[1] for item in writes])
         first_torque = next(i for i, item in enumerate(writes) if item[0] == "write1")
         self.assertTrue(all(item[0] == "write2" for item in writes[:first_torque]))
+
+
+class ConfirmedWriteTests(unittest.TestCase):
+    def bus(self, write_results, read_value):
+        class Packet:
+            def __init__(self):
+                self.results = iter(write_results)
+
+            def write1ByteTxRx(self, *_):
+                return next(self.results)
+
+            def read1ByteTxRx(self, *_):
+                return read_value, 0, 0
+
+            def getTxRxResult(self, result):
+                return "timeout" if result == -6 else str(result)
+
+        bus = direct.Bus.__new__(direct.Bus)
+        bus.handler = object()
+        bus.packet = Packet()
+        return bus
+
+    def test_timeout_is_accepted_when_readback_matches(self):
+        bus = self.bus([(-6, 0)], read_value=1)
+        bus.write1(2, direct.ADDR["torque"], 1)
+
+    def test_unconfirmed_write_retries_then_fails(self):
+        bus = self.bus([(-6, 0), (-6, 0), (-6, 0)], read_value=0)
+        with mock.patch.object(direct.time, "sleep"), \
+             self.assertRaisesRegex(RuntimeError, "not confirmed after 3 attempts"):
+            bus.write1(2, direct.ADDR["torque"], 1)
 
 
 if __name__ == "__main__":
