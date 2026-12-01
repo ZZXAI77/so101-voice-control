@@ -60,6 +60,9 @@ def _number(text: str) -> float:
 def parse_command(text: str) -> dict:
     """Parse one explicit command; never infer a physical direction."""
     normalized = " ".join(re.sub(r"[^a-z0-9.+%-]+", " ", text.lower()).split())
+    # Whisper normally finishes a sentence with a period. Keep decimal points
+    # inside numbers, but discard sentence-final punctuation.
+    normalized = normalized.rstrip(".")
     if not normalized:
         raise ValueError("Say or type one command.")
     if normalized in {"stop", "release", "release torque", "torque off"}:

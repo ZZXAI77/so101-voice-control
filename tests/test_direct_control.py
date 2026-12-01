@@ -12,6 +12,7 @@ import direct_control as direct
 class DirectParserTests(unittest.TestCase):
     def test_motor_number_and_named_joint(self):
         self.assertEqual(direct.parse_command("Motor one positive five degrees")["delta_degrees"], 5)
+        self.assertEqual(direct.parse_command("Motor one positive one degree.")["delta_degrees"], 1)
         action = direct.parse_command("elbow negative 3 degrees")
         self.assertEqual((action["joint"], action["delta_degrees"]), ("elbow_flex", -3))
 
