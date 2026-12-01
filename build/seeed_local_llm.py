@@ -19,7 +19,9 @@ def chat(user_text: str) -> dict:
         print(f"[LLM/Local] Exact command: {text!r}")
         return {"speech": f"Executing {text}", "action": f"direct:{text}"}
 
-    if re.search(r"\b(?:half|halfway|fifty percent)\b", lowered) and "gripper" in lowered:
+    if re.search(r"\b(?:stand up|open the arm|unfold|extend the arm)\b", lowered):
+        action, speech = "stand_up_open", "Standing up and opening the arm together."
+    elif re.search(r"\b(?:half|halfway|fifty percent)\b", lowered) and "gripper" in lowered:
         action, speech = "gripper_half", "Setting the gripper halfway."
     elif re.search(r"\b(?:open|release|let go|drop)\b", lowered) and "gripper" in lowered:
         action, speech = "gripper_open", "Opening the gripper."

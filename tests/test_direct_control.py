@@ -77,6 +77,10 @@ class GuardedExecutionTests(unittest.TestCase):
                 if address == direct.ADDR["goal"]:
                     self.raw[direct.JOINTS[motor - 1]] = value
 
+            def sync_goals(self, raw_by_joint):
+                self.writes.append(("sync_goals", dict(raw_by_joint)))
+                self.raw.update(raw_by_joint)
+
         self.bus_patch = mock.patch.object(direct, "Bus", FakeBus)
         self.sleep_patch = mock.patch.object(direct.time, "sleep")
         self.bus_patch.start()
@@ -105,6 +109,18 @@ class GuardedExecutionTests(unittest.TestCase):
         self.assertNotIn(5, [item[1] for item in writes])
         first_torque = next(i for i, item in enumerate(writes) if item[0] == "write1")
         self.assertTrue(all(item[0] == "write2" for item in writes[:first_torque]))
+
+    def test_coordinated_move_uses_shared_frames(self):
+        result = direct.execute_coordinated(
+            {"shoulder_lift": 10, "elbow_flex": -10, "wrist_flex": 10},
+            gripper_target=60,
+        )
+        frames = [item for item in self.instances[0].writes if item[0] == "sync_goals"]
+        self.assertTrue(frames)
+        self.assertEqual(
+            set(frames[-1][1]), {"shoulder_lift", "elbow_flex", "wrist_flex", "gripper"}
+        )
+        self.assertEqual(result["type"], "coordinated")
 
 
 class ConfirmedWriteTests(unittest.TestCase):

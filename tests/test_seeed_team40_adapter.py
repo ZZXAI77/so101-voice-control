@@ -27,6 +27,15 @@ class SeeedAdapterTests(unittest.TestCase):
         action = execute.call_args.args[0]
         self.assertEqual((action["joint"], action["delta_degrees"]), ("shoulder_pan", 10.0))
 
+    def test_stand_up_open_uses_one_coordinated_call(self):
+        with mock.patch.object(adapter.direct_control, "read_state", return_value=self.state), \
+             mock.patch.object(adapter.direct_control, "execute_coordinated",
+                               return_value={"status": "completed"}) as execute:
+            arm = adapter.RobotArm()
+            self.assertTrue(arm.send_action("stand_up_open"))
+        self.assertEqual(execute.call_count, 1)
+        self.assertEqual(set(execute.call_args.args[0]), {"shoulder_lift", "elbow_flex", "wrist_flex"})
+
     def test_author_specific_poses_remain_blocked(self):
         with mock.patch.object(adapter.direct_control, "read_state", return_value=self.state), \
              mock.patch.object(adapter.direct_control, "execute") as execute:
@@ -61,6 +70,7 @@ class LocalSelectorTests(unittest.TestCase):
             "Open the gripper": "gripper_open",
             "Set the gripper halfway": "gripper_half",
             "Close the gripper": "gripper_close",
+            "Stand up and open the arm": "stand_up_open",
             "Dance for me": "none",
         }
         for text, expected in cases.items():

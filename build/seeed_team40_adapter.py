@@ -12,6 +12,11 @@ SAFE_ACTIONS = {
     # The original project uses an unsafe absolute author-specific pose here.
     # On Team 40, turn_around is deliberately a visible relative base nudge.
     "turn_around": {"kind": "relative", "joint": "shoulder_pan", "delta": 10.0},
+    "stand_up_open": {
+        "kind": "coordinated",
+        "deltas": {"shoulder_lift": 10.0, "elbow_flex": -10.0, "wrist_flex": 10.0},
+        "gripper_target": 65.0,
+    },
 }
 
 BLOCKED_ACTIONS = {
@@ -53,7 +58,11 @@ class RobotArm:
             print(f"[Team40Adapter] Unknown action: {action!r}")
             return False
         try:
-            if spec["kind"] == "relative":
+            if spec["kind"] == "coordinated":
+                self.last_result = direct_control.execute_coordinated(
+                    spec["deltas"], gripper_target=spec["gripper_target"]
+                )
+            elif spec["kind"] == "relative":
                 joint = spec["joint"]
                 self.last_result = direct_control.execute({
                     "type": "relative",

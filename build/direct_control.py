@@ -216,6 +216,18 @@ class Bus:
         for joint in JOINTS:
             self.write1(self.calibration[joint]["id"], ADDR["torque"], 0)
 
+    def sync_goals(self, raw_by_joint: dict[str, int]) -> None:
+        """Send one goal frame for several motors in a single bus packet."""
+        from scservo_sdk import GroupSyncWrite
+        group = GroupSyncWrite(self.handler, self.packet, ADDR["goal"], 2)
+        for joint, raw in raw_by_joint.items():
+            motor = self.calibration[joint]["id"]
+            if not group.addParam(motor, [raw & 0xFF, (raw >> 8) & 0xFF]):
+                raise RuntimeError(f"Could not stage synchronized goal for {joint}.")
+        comm = group.txPacket()
+        if comm != 0:
+            raise RuntimeError(f"Synchronized goal packet failed: {self.packet.getTxRxResult(comm)}.")
+
 
 def read_state() -> dict:
     calibration = load_calibration()
@@ -229,6 +241,82 @@ def release_torque() -> dict:
     with Bus(calibration) as bus:
         bus.release()
         return {"status": "torque_released", "port": bus.port}
+
+
+def _tolerance(joint: str) -> float:
+    return {
+        "shoulder_pan": 0.75,
+        "shoulder_lift": 1.5,
+        "elbow_flex": 2.0,
+        "wrist_flex": 1.5,
+        "gripper": 1.0,
+    }[joint]
+
+
+def execute_coordinated(deltas: dict[str, float], gripper_target: float | None = None) -> dict:
+    """Move several joints on one shared smooth timeline and verify feedback."""
+    if not deltas and gripper_target is None:
+        raise ValueError("A coordinated move needs at least one target.")
+    if "wrist_roll" in deltas or any(joint not in CONTROLLED for joint in deltas):
+        raise ValueError("The coordinated move contains an unavailable joint.")
+    if any(not math.isfinite(value) or abs(value) > 10 for value in deltas.values()):
+        raise ValueError("Each coordinated joint delta must be finite and no more than 10 degrees.")
+    if gripper_target is not None and (not math.isfinite(gripper_target) or not 0 <= gripper_target <= 100):
+        raise ValueError("Gripper target must be between 0 and 100 percent.")
+    calibration = load_calibration()
+    with Bus(calibration) as bus:
+        current = bus.positions()
+        targets = {joint: current[joint] + delta for joint, delta in deltas.items()}
+        if gripper_target is not None:
+            if abs(gripper_target - current["gripper"]) > 20:
+                raise ValueError("A coordinated gripper change is limited to 20 percent.")
+            targets["gripper"] = gripper_target
+        raw_targets = {joint: unnormalize(value, joint, calibration) for joint, value in targets.items()}
+        for joint, raw in raw_targets.items():
+            item = calibration[joint]
+            if not item["range_min"] + 20 <= raw <= item["range_max"] - 20:
+                raise ValueError(f"Coordinated target for {joint} is too close to its physical limit.")
+        for name in CONTROLLED:
+            motor = calibration[name]["id"]
+            bus.write2(motor, ADDR["goal"], bus.read2(motor, ADDR["present"]))
+        for name in CONTROLLED:
+            motor = calibration[name]["id"]
+            if bus.read1(motor, ADDR["torque"]) == 0:
+                bus.write1(motor, ADDR["torque"], 1)
+        duration, hz = 1.8, 30
+        frames = math.ceil(duration * hz)
+        try:
+            for step in range(1, frames + 1):
+                u = step / frames
+                smooth = u * u * (3 - 2 * u)
+                frame = {
+                    joint: unnormalize(current[joint] + (target - current[joint]) * smooth,
+                                       joint, calibration)
+                    for joint, target in targets.items()
+                }
+                bus.sync_goals(frame)
+                time.sleep(1 / hz)
+            deadline = time.monotonic() + 2.5
+            while True:
+                measured = bus.positions()
+                errors = {joint: measured[joint] - target for joint, target in targets.items()}
+                if all(abs(errors[joint]) <= _tolerance(joint) for joint in targets):
+                    break
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("Coordinated targets did not settle within tolerance; torque remains holding.")
+                time.sleep(0.05)
+            return {
+                "status": "completed", "type": "coordinated", "duration_seconds": duration,
+                "start": {joint: current[joint] for joint in targets}, "target": targets,
+                "measured": {joint: measured[joint] for joint in targets},
+                "actual_delta": {joint: measured[joint] - current[joint] for joint in targets},
+                "target_error": errors, "positions": measured, "torque": "holding",
+            }
+        except BaseException:
+            for name in CONTROLLED:
+                motor = calibration[name]["id"]
+                bus.write2(motor, ADDR["goal"], bus.read2(motor, ADDR["present"]))
+            raise
 
 
 def execute(action: dict) -> dict:
@@ -266,13 +354,7 @@ def execute(action: dict) -> dict:
                 smooth = u * u * (3 - 2 * u)
                 bus.write2(item["id"], ADDR["goal"], unnormalize(start + (target - start) * smooth, joint, calibration))
                 time.sleep(1 / hz)
-            tolerance = {
-                "shoulder_pan": 0.75,
-                "shoulder_lift": 1.5,
-                "elbow_flex": 2.0,
-                "wrist_flex": 1.5,
-                "gripper": 1.0,
-            }[joint]
+            tolerance = _tolerance(joint)
             settle_deadline = time.monotonic() + 2.0
             while True:
                 measured = bus.positions()
