@@ -56,6 +56,7 @@ def main() -> None:
     parser.add_argument("--seeed-repo", type=Path, default=DEFAULT_SEEED)
     parser.add_argument("--check", action="store_true", help="Verify checkout and robot without motion")
     parser.add_argument("--action", choices=sorted(seeed_team40_adapter.SAFE_ACTIONS))
+    parser.add_argument("--text", help="Run one typed command through the offline Seeed-compatible selector")
     parser.add_argument("--voice", action="store_true", help="Run Seeed wake-word voice pipeline")
     args = parser.parse_args()
     path = voice_dir(args.seeed_repo)
@@ -67,6 +68,16 @@ def main() -> None:
     if args.action:
         arm = seeed_team40_adapter.get_arm()
         if not arm.send_action(args.action):
+            raise SystemExit(1)
+        print(f"[Launcher] Result: {arm.last_result}")
+        return
+    if args.text:
+        selected = seeed_local_llm.chat(args.text)
+        print(f"[Launcher] Selected: {selected}")
+        if selected["action"] == "none":
+            raise SystemExit("No safe action was selected.")
+        arm = seeed_team40_adapter.get_arm()
+        if not arm.send_action(selected["action"]):
             raise SystemExit(1)
         print(f"[Launcher] Result: {arm.last_result}")
         return
