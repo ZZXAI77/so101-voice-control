@@ -43,6 +43,10 @@ def run_voice(repo: Path) -> None:
     # clients are not imported because local STT/xAI/TTS modules are injected.
     os.environ.setdefault("GROQ_API_KEY", "unused-local-adapters")
     sys.path.insert(0, str(path))
+    # This adapter imports Seeed's config module, so load it only after the
+    # untouched voice_arm directory is on sys.path and its environment exists.
+    import seeed_reliable_wakeword
+    sys.modules["wakeword"] = seeed_reliable_wakeword
     runpy.run_path(str(path / "pipeline.py"), run_name="__main__")
 
 

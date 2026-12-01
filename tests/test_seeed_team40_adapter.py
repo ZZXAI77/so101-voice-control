@@ -77,6 +77,9 @@ class LocalSelectorTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(local_llm.chat(text)["action"], expected)
 
+    def test_truncated_stand_up_does_not_open_gripper(self):
+        self.assertEqual(local_llm.chat("Stand up.")["action"], "none")
+
     def test_missing_windows_voice_does_not_block_action(self):
         with mock.patch.object(local_tts.readiness, "synthesize", side_effect=RuntimeError("no voice")):
             local_tts.speak("Continuing safely.")

@@ -19,7 +19,13 @@ def chat(user_text: str) -> dict:
         print(f"[LLM/Local] Exact command: {text!r}")
         return {"speech": f"Executing {text}", "action": f"direct:{text}"}
 
-    if re.search(r"\b(?:stand up|open the arm|unfold|extend the arm)\b", lowered):
+    # A coordinated action must explicitly request both parts.  Whisper can
+    # truncate a longer utterance to just "stand up"; treating that fragment
+    # as an open-gripper command makes the arm do something the user did not
+    # actually confirm.
+    wants_stand = bool(re.search(r"\b(?:stand up|unfold|extend)\b", lowered))
+    wants_open_arm = bool(re.search(r"\b(?:open the arm|open the gripper)\b", lowered))
+    if wants_stand and wants_open_arm:
         action, speech = "stand_up_open", "Standing up and opening the arm together."
     elif re.search(r"\b(?:half|halfway|fifty percent)\b", lowered) and "gripper" in lowered:
         action, speech = "gripper_half", "Setting the gripper halfway."
