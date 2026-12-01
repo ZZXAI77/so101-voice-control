@@ -27,14 +27,24 @@ class SeeedAdapterTests(unittest.TestCase):
         action = execute.call_args.args[0]
         self.assertEqual((action["joint"], action["delta_degrees"]), ("shoulder_pan", 10.0))
 
-    def test_stand_up_open_uses_one_coordinated_call(self):
+    def test_stand_up_open_uses_five_guarded_coordinated_segments(self):
         with mock.patch.object(adapter.direct_control, "read_state", return_value=self.state), \
+             mock.patch.object(adapter.direct_control, "load_calibration", return_value={
+                 name: {"range_min": 0, "range_max": 4095} for name in self.state["positions"]
+             }), \
+             mock.patch.object(adapter.direct_control, "unnormalize", return_value=2000), \
              mock.patch.object(adapter.direct_control, "execute_coordinated",
-                               return_value={"status": "completed"}) as execute:
+                               side_effect=lambda *args, **kwargs: {
+                                   "status": "completed", "positions": self.state["positions"]
+                               }) as execute:
             arm = adapter.RobotArm()
             self.assertTrue(arm.send_action("stand_up_open"))
-        self.assertEqual(execute.call_count, 1)
-        self.assertEqual(set(execute.call_args.args[0]), {"shoulder_lift", "elbow_flex", "wrist_flex"})
+        self.assertEqual(execute.call_count, 5)
+        self.assertEqual(
+            [call.args[0] for call in execute.call_args_list],
+            [{"elbow_flex": -10.0, "wrist_flex": -8.0}] * 5,
+        )
+        self.assertEqual(execute.call_args_list[-1].kwargs["gripper_target"], 90.0)
 
     def test_author_specific_poses_remain_blocked(self):
         with mock.patch.object(adapter.direct_control, "read_state", return_value=self.state), \
