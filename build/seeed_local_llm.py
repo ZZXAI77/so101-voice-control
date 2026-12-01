@@ -24,7 +24,10 @@ def chat(user_text: str) -> dict:
     # as an open-gripper command makes the arm do something the user did not
     # actually confirm.
     wants_stand = bool(re.search(r"\b(?:stand up|unfold|extend)\b", lowered))
-    wants_open_arm = bool(re.search(r"\b(?:open the arm|open the gripper)\b", lowered))
+    wants_open_arm = bool(
+        re.search(r"\b(?:open the arm|open the gripper)\b", lowered)
+        or (wants_stand and re.search(r"\band open\b", lowered))
+    )
     if wants_stand and wants_open_arm:
         action, speech = "stand_up_open", "Standing up and opening the arm together."
     elif re.search(r"\b(?:half|halfway|fifty percent)\b", lowered) and "gripper" in lowered:
