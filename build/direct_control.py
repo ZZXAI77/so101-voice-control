@@ -1,0 +1,253 @@
+"""Strict English command parser and guarded direct COM control for SO-101."""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+import re
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+CALIBRATION = ROOT / "config/so101-follower-team40-approved.json"
+FOLLOWER_SERIAL = "5B91026201"
+JOINTS = (
+    "shoulder_pan",
+    "shoulder_lift",
+    "elbow_flex",
+    "wrist_flex",
+    "wrist_roll",
+    "gripper",
+)
+MOTOR_NAMES = {
+    "1": "shoulder_pan", "one": "shoulder_pan", "base": "shoulder_pan", "shoulder pan": "shoulder_pan",
+    "2": "shoulder_lift", "two": "shoulder_lift", "shoulder": "shoulder_lift", "shoulder lift": "shoulder_lift",
+    "3": "elbow_flex", "three": "elbow_flex", "elbow": "elbow_flex", "elbow flex": "elbow_flex",
+    "4": "wrist_flex", "four": "wrist_flex", "wrist flex": "wrist_flex",
+    "5": "wrist_roll", "five": "wrist_roll", "wrist roll": "wrist_roll",
+    "6": "gripper", "six": "gripper", "gripper": "gripper",
+}
+NUMBER_WORDS = {
+    "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+    "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+    "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14,
+    "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18,
+    "nineteen": 19, "twenty": 20, "thirty": 30, "forty": 40,
+    "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80,
+    "ninety": 90, "one hundred": 100,
+}
+CONTROLLED = tuple(joint for joint in JOINTS if joint != "wrist_roll")
+ADDR = {"range_min": 9, "range_max": 11, "homing": 31, "torque": 40,
+        "goal": 42, "present": 56}
+
+
+def _number(text: str) -> float:
+    text = text.strip().lower().replace("-", " ")
+    try:
+        return float(text)
+    except ValueError:
+        pass
+    parts = text.split()
+    if text in NUMBER_WORDS:
+        return float(NUMBER_WORDS[text])
+    if len(parts) == 2 and parts[0] in {
+        "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"
+    } and parts[1] in NUMBER_WORDS and NUMBER_WORDS[parts[1]] < 10:
+        return float(NUMBER_WORDS[parts[0]] + NUMBER_WORDS[parts[1]])
+    raise ValueError("Use a numeric amount, for example: five degrees.")
+
+
+def parse_command(text: str) -> dict:
+    """Parse one explicit command; never infer a physical direction."""
+    normalized = " ".join(re.sub(r"[^a-z0-9.+%-]+", " ", text.lower()).split())
+    if not normalized:
+        raise ValueError("Say or type one command.")
+    if normalized in {"stop", "release", "release torque", "torque off"}:
+        return {"type": "release"}
+
+    grip = re.fullmatch(r"(?:motor\s+(?:6|six)\s+)?(?:set\s+)?gripper\s+(?:open\s+)?(?:to\s+)?([a-z0-9.-]+(?:\s+[a-z]+)?)\s*(?:percent|%)", normalized)
+    if grip:
+        value = _number(grip.group(1))
+        if not 0 <= value <= 100:
+            raise ValueError("Gripper percentage must be between 0 and 100.")
+        return {"type": "gripper", "joint": "gripper", "motor": 6,
+                "target_percent": value, "unit": "percent"}
+
+    names = "|".join(sorted((re.escape(name) for name in MOTOR_NAMES), key=len, reverse=True))
+    pattern = re.compile(
+        rf"(?:move\s+|turn\s+|rotate\s+)?(?:motor\s+)?(?P<name>{names})\s+"
+        rf"(?P<direction>positive|plus|increase|negative|minus|decrease)\s+"
+        rf"(?P<amount>[a-z0-9.-]+(?:\s+[a-z]+)?)\s+degrees?"
+    )
+    match = pattern.fullmatch(normalized)
+    if not match:
+        raise ValueError("Use: 'Motor one positive five degrees' or 'Gripper open to fifty percent'.")
+    joint = MOTOR_NAMES[match.group("name")]
+    if joint == "gripper":
+        raise ValueError("Control the gripper with an opening percentage.")
+    amount = _number(match.group("amount"))
+    if not math.isfinite(amount) or not 0 < amount <= 30:
+        raise ValueError("Angle must be greater than 0 and no more than 30 degrees.")
+    sign = 1 if match.group("direction") in {"positive", "plus", "increase"} else -1
+    return {"type": "relative", "joint": joint, "motor": JOINTS.index(joint) + 1,
+            "delta_degrees": sign * amount, "unit": "degrees"}
+
+
+def load_calibration(path: Path = CALIBRATION) -> dict:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if set(data) != set(JOINTS):
+        raise ValueError("Approved six-joint calibration is missing or incomplete.")
+    return data
+
+
+def normalize(raw: int, joint: str, calibration: dict) -> float:
+    item = calibration[joint]
+    if joint == "gripper":
+        return (raw - item["range_min"]) * 100 / (item["range_max"] - item["range_min"])
+    middle = (item["range_min"] + item["range_max"]) / 2
+    return (raw - middle) * 360 / 4095
+
+
+def unnormalize(value: float, joint: str, calibration: dict) -> int:
+    item = calibration[joint]
+    if joint == "gripper":
+        raw = item["range_min"] + value / 100 * (item["range_max"] - item["range_min"])
+    else:
+        middle = (item["range_min"] + item["range_max"]) / 2
+        raw = middle + value * 4095 / 360
+    return round(raw)
+
+
+def _decode_homing(value: int) -> int:
+    return -(value & 0x7FF) if value & 0x800 else value
+
+
+def _port() -> str:
+    from serial.tools import list_ports
+    matches = [item.device for item in list_ports.comports() if item.serial_number == FOLLOWER_SERIAL]
+    if len(matches) != 1:
+        raise RuntimeError("Follower board 5B91026201 is not connected exactly once.")
+    return matches[0]
+
+
+class Bus:
+    def __init__(self, calibration: dict, port: str | None = None):
+        from scservo_sdk import PacketHandler, PortHandler
+        self.calibration = calibration
+        self.port = port or _port()
+        self.handler = PortHandler(self.port)
+        self.packet = PacketHandler(0)
+
+    def __enter__(self):
+        try:
+            if not self.handler.openPort() or not self.handler.setBaudRate(1_000_000):
+                raise RuntimeError(f"Cannot open {self.port} at 1 Mbps.")
+            self.verify()
+            return self
+        except BaseException:
+            self.handler.closePort()
+            raise
+
+    def __exit__(self, *_):
+        self.handler.closePort()
+
+    def read1(self, motor: int, address: int) -> int:
+        value, comm, error = self.packet.read1ByteTxRx(self.handler, motor, address)
+        if comm != 0 or error != 0:
+            raise RuntimeError(f"Motor {motor} read failed: comm={comm}, error={error}.")
+        return value
+
+    def read2(self, motor: int, address: int) -> int:
+        value, comm, error = self.packet.read2ByteTxRx(self.handler, motor, address)
+        if comm != 0 or error != 0:
+            raise RuntimeError(f"Motor {motor} read failed: comm={comm}, error={error}.")
+        return value
+
+    def write1(self, motor: int, address: int, value: int) -> None:
+        comm, error = self.packet.write1ByteTxRx(self.handler, motor, address, value)
+        if comm != 0 or error != 0:
+            raise RuntimeError(f"Motor {motor} write failed: comm={comm}, error={error}.")
+
+    def write2(self, motor: int, address: int, value: int) -> None:
+        comm, error = self.packet.write2ByteTxRx(self.handler, motor, address, value)
+        if comm != 0 or error != 0:
+            raise RuntimeError(f"Motor {motor} write failed: comm={comm}, error={error}.")
+
+    def verify(self) -> None:
+        for joint in JOINTS:
+            item = self.calibration[joint]
+            motor = item["id"]
+            actual = (_decode_homing(self.read2(motor, ADDR["homing"])),
+                      self.read2(motor, ADDR["range_min"]), self.read2(motor, ADDR["range_max"]))
+            expected = (item["homing_offset"], item["range_min"], item["range_max"])
+            if actual != expected:
+                raise RuntimeError(f"Calibration mismatch for {joint}; no motor write allowed.")
+
+    def positions(self) -> dict:
+        return {joint: normalize(self.read2(self.calibration[joint]["id"], ADDR["present"]),
+                                 joint, self.calibration) for joint in JOINTS}
+
+    def release(self) -> None:
+        for joint in JOINTS:
+            self.write1(self.calibration[joint]["id"], ADDR["torque"], 0)
+
+
+def read_state() -> dict:
+    calibration = load_calibration()
+    with Bus(calibration) as bus:
+        return {"status": "read_only", "port": bus.port, "positions": bus.positions(),
+                "motion_sent": False, "motor_register_writes": 0}
+
+
+def release_torque() -> dict:
+    calibration = load_calibration()
+    with Bus(calibration) as bus:
+        bus.release()
+        return {"status": "torque_released", "port": bus.port}
+
+
+def execute(action: dict) -> dict:
+    if action["type"] == "release":
+        return release_torque()
+    joint = action["joint"]
+    if joint == "wrist_roll":
+        raise ValueError("Motor five remains unpowered to preserve the trained grasp policy.")
+    calibration = load_calibration()
+    limit = 10 if joint == "gripper" else 5
+    with Bus(calibration) as bus:
+        current = bus.positions()
+        target = action["target_percent"] if joint == "gripper" else current[joint] + action["delta_degrees"]
+        if abs(target - current[joint]) > limit:
+            raise ValueError(f"First-stage live limit is {limit} {'percent' if joint == 'gripper' else 'degrees'} per command.")
+        item = calibration[joint]
+        raw_target = unnormalize(target, joint, calibration)
+        if not item["range_min"] + 20 <= raw_target <= item["range_max"] - 20:
+            raise ValueError("Target is too close to the calibrated physical limit.")
+        # Prime every controlled motor with its measured position while torque is
+        # off, then enable holding torque. This prevents stale goals from jumping.
+        for name in CONTROLLED:
+            motor = calibration[name]["id"]
+            bus.write2(motor, ADDR["goal"], bus.read2(motor, ADDR["present"]))
+        for name in CONTROLLED:
+            bus.write1(calibration[name]["id"], ADDR["torque"], 1)
+        start = current[joint]
+        duration, hz = max(1.0, 1.5 * abs(target - start) / 10), 20
+        began = time.monotonic()
+        try:
+            for step in range(1, math.ceil(duration * hz) + 1):
+                u = min(1.0, step / math.ceil(duration * hz))
+                smooth = u * u * (3 - 2 * u)
+                bus.write2(item["id"], ADDR["goal"], unnormalize(start + (target - start) * smooth, joint, calibration))
+                time.sleep(1 / hz)
+            measured = bus.positions()
+            tolerance = 2.0 if joint == "gripper" else 1.5
+            if abs(measured[joint] - target) > tolerance:
+                raise RuntimeError("Target was not confirmed by measured feedback; torque remains holding.")
+            return {"status": "completed", "joint": joint, "start": start, "target": target,
+                    "measured": measured[joint], "positions": measured, "torque": "holding"}
+        except BaseException:
+            # Hold the latest measured pose instead of sending another movement.
+            for name in CONTROLLED:
+                motor = calibration[name]["id"]
+                bus.write2(motor, ADDR["goal"], bus.read2(motor, ADDR["present"]))
+            raise

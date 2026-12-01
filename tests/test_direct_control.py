@@ -1,0 +1,105 @@
+"""Pure parser and calibration math tests; no serial port is opened."""
+
+from pathlib import Path
+import sys
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "build"))
+import direct_control as direct
+
+
+class DirectParserTests(unittest.TestCase):
+    def test_motor_number_and_named_joint(self):
+        self.assertEqual(direct.parse_command("Motor one positive five degrees")["delta_degrees"], 5)
+        action = direct.parse_command("elbow negative 3 degrees")
+        self.assertEqual((action["joint"], action["delta_degrees"]), ("elbow_flex", -3))
+
+    def test_gripper_uses_percentage(self):
+        action = direct.parse_command("Gripper open to fifty percent")
+        self.assertEqual(action["target_percent"], 50)
+        self.assertEqual(direct.parse_command("Gripper open to seventy five percent")["target_percent"], 75)
+
+    def test_ambiguous_or_large_commands_are_rejected(self):
+        for text in ("move left", "motor one clockwise five degrees", "motor one positive five",
+                     "motor one positive 31 degrees"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                direct.parse_command(text)
+
+    def test_calibration_round_trip(self):
+        calibration = direct.load_calibration()
+        for joint, value in (("shoulder_pan", 12.5), ("elbow_flex", -20), ("gripper", 47)):
+            restored = direct.normalize(direct.unnormalize(value, joint, calibration), joint, calibration)
+            self.assertAlmostEqual(restored, value, delta=.15)
+
+
+class GuardedExecutionTests(unittest.TestCase):
+    def setUp(self):
+        self.instances = []
+
+        outer = self
+
+        class FakeBus:
+            def __init__(self, calibration):
+                self.calibration = calibration
+                self.writes = []
+                self.raw = {
+                    joint: direct.unnormalize(50.0 if joint == "gripper" else 0.0,
+                                              joint, calibration)
+                    for joint in direct.JOINTS
+                }
+                outer.instances.append(self)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                pass
+
+            def positions(self):
+                return {joint: direct.normalize(self.raw[joint], joint, self.calibration)
+                        for joint in direct.JOINTS}
+
+            def read2(self, motor, address):
+                self.writes.append(("read2", motor, address))
+                joint = direct.JOINTS[motor - 1]
+                return self.raw[joint]
+
+            def write1(self, motor, address, value):
+                self.writes.append(("write1", motor, address, value))
+
+            def write2(self, motor, address, value):
+                self.writes.append(("write2", motor, address, value))
+                if address == direct.ADDR["goal"]:
+                    self.raw[direct.JOINTS[motor - 1]] = value
+
+        self.bus_patch = mock.patch.object(direct, "Bus", FakeBus)
+        self.sleep_patch = mock.patch.object(direct.time, "sleep")
+        self.bus_patch.start()
+        self.sleep_patch.start()
+
+    def tearDown(self):
+        self.sleep_patch.stop()
+        self.bus_patch.stop()
+
+    def test_live_limit_rejects_before_any_write(self):
+        with self.assertRaisesRegex(ValueError, "live limit"):
+            direct.execute({"type": "relative", "joint": "shoulder_pan", "delta_degrees": 6})
+        self.assertFalse([item for item in self.instances[0].writes if item[0].startswith("write")])
+
+    def test_wrist_roll_is_rejected_before_opening_bus(self):
+        with self.assertRaisesRegex(ValueError, "Motor five"):
+            direct.execute({"type": "relative", "joint": "wrist_roll", "delta_degrees": 1})
+        self.assertEqual(self.instances, [])
+
+    def test_small_move_never_writes_motor_five(self):
+        result = direct.execute({"type": "relative", "joint": "shoulder_pan", "delta_degrees": 2})
+        writes = [item for item in self.instances[0].writes if item[0].startswith("write")]
+        self.assertEqual(result["target"], 2)
+        self.assertNotIn(5, [item[1] for item in writes])
+        first_torque = next(i for i, item in enumerate(writes) if item[0] == "write1")
+        self.assertTrue(all(item[0] == "write2" for item in writes[:first_torque]))
+
+
+if __name__ == "__main__":
+    unittest.main()

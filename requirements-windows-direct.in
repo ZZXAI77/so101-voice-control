@@ -1,0 +1,3 @@
+-r requirements.in
+feetech-servo-sdk==1.0.0
+pyserial==3.5

@@ -71,6 +71,27 @@ The repository includes the native Mac host code and driver patches. Starting a 
 
 The taught direction profile and supported folded pose are specific to each robot. Keep `.cache/robot/directions.json` and `.cache/robot/poses.json` local and use verified data for the intended twin. These files are not created by cloning the repository. The folded pose is used to decide when the patched driver may release torque after successful motion. Otherwise it retains holding torque.
 
+## Direct local control on the Team 40 Windows arm
+
+The local browser interface accepts strict English commands without Grok or Cyberwave. It is tied to follower board serial `5B91026201` and checks the versioned Team 40 calibration against all six motors before any write. Do not use that calibration with another arm.
+
+Install the Windows additions, then start in preview-only mode:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-windows-direct.in
+.\.venv\Scripts\python.exe build\direct_voice_ui.py
+```
+
+Open the loopback URL printed by the program. Preview accepts commands such as `Motor one positive two degrees`, `Motor three negative two degrees`, and `Gripper open to fifty percent`. Physical direction words such as left, right, or clockwise are deliberately rejected.
+
+Preview mode cannot write motor registers. Live mode requires the operator at the robot, a fixed base, a clear workspace, and a hand at the power switch:
+
+```powershell
+.\.venv\Scripts\python.exe build\direct_voice_ui.py --live
+```
+
+First-stage live limits are 5° for an arm joint and 10% for the gripper per command. Motor 5 remains excluded from live direct motion. Only one program may own the serial port, and the trained vision policy must not run at the same time.
+
 ## Offline checks
 
 ```sh
