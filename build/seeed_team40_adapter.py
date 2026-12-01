@@ -19,7 +19,11 @@ SAFE_ACTIONS = {
         # previously verified wrist direction.  Motor 5 remains untouched.
         # Absolute endpoint taught interactively by the operator.  Absolute
         # targets make the large voice command idempotent if it is repeated.
-        "targets": {"elbow_flex": 26.0, "wrist_flex": -14.0},
+        "targets": {
+            "shoulder_lift": -40.0,
+            "elbow_flex": 26.0,
+            "wrist_flex": -14.0,
+        },
         "gripper_target": 90.0,
         "duration": 4.0,
     },

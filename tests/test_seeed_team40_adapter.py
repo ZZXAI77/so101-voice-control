@@ -37,7 +37,12 @@ class SeeedAdapterTests(unittest.TestCase):
             arm = adapter.RobotArm()
             self.assertTrue(arm.send_action("stand_up_open"))
         execute.assert_called_once_with(
-            {"elbow_flex": 26.0, "wrist_flex": -14.0, "gripper": 90.0},
+            {
+                "shoulder_lift": -40.0,
+                "elbow_flex": 26.0,
+                "wrist_flex": -14.0,
+                "gripper": 90.0,
+            },
             duration=4.0,
         )
 
