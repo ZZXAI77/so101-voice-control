@@ -61,6 +61,14 @@ class TranscriptionFormatTests(unittest.TestCase):
                 self.assertEqual([c.args[0][0] for c in run.call_args_list],['ffmpeg','whisper-cli'])
                 self.assertNotEqual(run.call_args.args[0][run.call_args.args[0].index('-f')+1], source.name)
 
+    def test_optional_prompt_is_forwarded_to_whisper(self):
+        source = self.wav()
+        with patch.object(readiness, 'which', return_value='whisper-cli'), \
+             patch.object(readiness, '_run', side_effect=self.run_tool) as run:
+            readiness.transcribe(source, self.model, prompt='Motor one positive five degrees.')
+        args = run.call_args.args[0]
+        self.assertEqual(args[args.index('--prompt') + 1], 'Motor one positive five degrees.')
+
     def test_unsupported_audio_explains_conversion_dependency(self):
         source=self.wav(rate=48000)
         with patch.object(readiness,'which',side_effect=lambda name:'whisper-cli' if name=='whisper-cli' else None), \

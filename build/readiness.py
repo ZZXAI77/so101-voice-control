@@ -104,7 +104,7 @@ def resolve_model(model: Path | None = None) -> Path:
     return path
 
 
-def transcribe(audio: Path, model: Path | None = None) -> dict:
+def transcribe(audio: Path, model: Path | None = None, prompt: str | None = None) -> dict:
     executable = which("whisper-cli")
     if not executable:
         raise RuntimeError("whisper-cli is required for this local STT adapter.")
@@ -139,7 +139,11 @@ def transcribe(audio: Path, model: Path | None = None) -> dict:
             wav = Path(directory) / "input.wav"
             _run([ffmpeg, "-nostdin", "-v", "error", "-i", source_arg, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav.relative_to(ROOT))], cwd=ROOT)
         wav_arg = str(wav.relative_to(ROOT)) if wav.is_absolute() else str(wav)
-        _run([executable, "-m", model_arg, "-f", wav_arg, "-l", "en", "-otxt", "-of", str(prefix.relative_to(ROOT)), "-np", "-nt", "--no-gpu"], cwd=ROOT)
+        args = [executable, "-m", model_arg, "-f", wav_arg, "-l", "en", "-otxt",
+                "-of", str(prefix.relative_to(ROOT)), "-np", "-nt", "--no-gpu"]
+        if prompt:
+            args += ["--prompt", prompt]
+        _run(args, cwd=ROOT)
         transcript_path = prefix.with_suffix(".txt")
         if not transcript_path.is_file():
             raise RuntimeError("Whisper did not produce a transcript file")

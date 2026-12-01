@@ -13,6 +13,11 @@ import readiness
 from voice_toggle import Recorder
 
 ROOT = readiness.ROOT
+VOICE_PROMPT = (
+    "SO-101 robot command. Motor one positive five degrees. "
+    "Motor three negative two degrees. Gripper open to fifty percent. "
+    "Vocabulary: motor, gripper, positive, negative, degrees, percent."
+)
 
 
 class Console:
@@ -86,7 +91,7 @@ class Console:
     def _transcribe(self, audio, execute):
         try:
             self.add("system", "Microphone off. Transcribing locally…")
-            text = readiness.transcribe(audio)["text"]
+            text = readiness.transcribe(audio, prompt=VOICE_PROMPT)["text"]
             self.add("transcript", text)
             action = direct_control.parse_command(text)
             self.add("result", json.dumps({"status": "parsed", "action": action,
