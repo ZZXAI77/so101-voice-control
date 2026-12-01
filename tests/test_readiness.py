@@ -1,5 +1,6 @@
 """Exercise real WAV inspection with stubbed Whisper/ffmpeg processes."""
 from pathlib import Path
+import os
 import sys
 import tempfile
 import unittest
@@ -17,6 +18,9 @@ class TranscriptionFormatTests(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.model = self.root/'model.bin'
         self.model.write_bytes(b'test model')
+        root = patch.object(readiness, 'ROOT', self.root)
+        root.start()
+        self.addCleanup(root.stop)
 
     def wav(self, name='speech.wav', rate=16000, channels=1, width=2):
         path = self.root/name
@@ -27,9 +31,9 @@ class TranscriptionFormatTests(unittest.TestCase):
             audio.writeframes(b'\0' * 400 * channels * width)
         return path
 
-    def run_tool(self, args):
+    def run_tool(self, args, **_kwargs):
         if args[0] == 'whisper-cli':
-            Path(args[args.index('-of')+1]).with_suffix('.txt').write_text('halfway right')
+            (self.root / args[args.index('-of')+1]).with_suffix('.txt').write_text('halfway right')
 
     def test_ready_recording_passes_original_bytes_directly_to_whisper(self):
         source = self.wav()
@@ -42,7 +46,7 @@ class TranscriptionFormatTests(unittest.TestCase):
         self.assertEqual(run.call_count, 1)
         self.assertIn('--no-gpu', run.call_args.args[0])
         self.assertEqual(result['inference_device'], 'cpu')
-        self.assertEqual(run.call_args.args[0][run.call_args.args[0].index('-f')+1], str(source))
+        self.assertEqual(run.call_args.args[0][run.call_args.args[0].index('-f')+1], source.name)
         which.assert_called_once_with('whisper-cli')
         self.assertEqual(source.read_bytes(), before)
 
@@ -55,7 +59,7 @@ class TranscriptionFormatTests(unittest.TestCase):
                     result=readiness.transcribe(source,self.model)
                 self.assertTrue(result['audio_converted'])
                 self.assertEqual([c.args[0][0] for c in run.call_args_list],['ffmpeg','whisper-cli'])
-                self.assertNotEqual(run.call_args.args[0][run.call_args.args[0].index('-f')+1],str(source))
+                self.assertNotEqual(run.call_args.args[0][run.call_args.args[0].index('-f')+1], source.name)
 
     def test_unsupported_audio_explains_conversion_dependency(self):
         source=self.wav(rate=48000)
@@ -73,6 +77,16 @@ class TranscriptionFormatTests(unittest.TestCase):
         with wave.open(str(empty),'wb') as audio:
             audio.setnchannels(1);audio.setsampwidth(2);audio.setframerate(16000)
         self.assertFalse(readiness.whisper_ready_wav(empty))
+
+    def test_speech_smoke_uses_platform_synthesis_format(self):
+        phrase = 'Move left. Move right. Move up. Move down. Stop.'
+        with patch.object(readiness, 'synthesize') as synthesize, \
+             patch.object(readiness, 'transcribe', return_value={'text': phrase}) as transcribe:
+            result = readiness.speech_smoke()
+        audio = synthesize.call_args.args[1]
+        self.assertEqual(audio.suffix, '.wav' if os.name == 'nt' else '.aiff')
+        transcribe.assert_called_once_with(audio)
+        self.assertTrue(result['passed'])
 
 
 if __name__=='__main__':unittest.main()

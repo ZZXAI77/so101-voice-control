@@ -30,9 +30,9 @@ def which(name: str) -> str | None:
     return shutil.which(name)
 
 
-def _run(args: list[str], timeout: int = 120) -> None:
+def _run(args: list[str], timeout: int = 120, cwd: Path | None = None) -> None:
     result = subprocess.run(args, capture_output=True, text=True, timeout=timeout,
-                            encoding="utf-8", errors="replace")
+                            encoding="utf-8", errors="replace", cwd=cwd)
     if result.returncode:
         raise RuntimeError(f"{Path(args[0]).name} failed: {result.stderr[-600:]}")
 
@@ -57,6 +57,7 @@ def synthesize(text: str, output: Path | None = None) -> None:
 
 WINDOWS_SPEECH = r"""
 param([string]$TextFile, [string]$Voice = '', [string]$OutFile = '')
+$ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Speech
 $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
 $text = Get-Content -Raw -LiteralPath $TextFile
@@ -89,6 +90,8 @@ def _synthesize_windows(text: str, output: Path | None) -> None:
         _run([powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
               "-File", str(script), "-TextFile", str(source),
               "-Voice", os.getenv("TTS_VOICE", ""), "-OutFile", out])
+        if output is not None and (not output.is_file() or output.stat().st_size == 0):
+            raise RuntimeError("Windows text-to-speech did not produce a WAV file.")
 
 
 def resolve_model(model: Path | None = None) -> Path:
@@ -109,8 +112,24 @@ def transcribe(audio: Path, model: Path | None = None) -> dict:
         raise RuntimeError(f"Audio file not found: {audio}")
     model_path = resolve_model(model)
     start = time.perf_counter()
-    with tempfile.TemporaryDirectory(prefix="so101-stt-") as directory:
-        wav = audio
+    work_root = ROOT / ".cache/stt-work"
+    work_root.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="job-", dir=work_root) as directory:
+        directory = Path(directory)
+        try:
+            source_arg = str(audio.resolve().relative_to(ROOT.resolve()))
+        except ValueError:
+            # Some Windows whisper.cpp builds cannot open a path containing a
+            # non-ASCII user name. Preserve bytes while staging under ROOT so
+            # every native-tool argument can be a simple relative path.
+            staged = directory / ("input" + audio.suffix.lower())
+            shutil.copyfile(audio, staged)
+            source_arg = str(staged.relative_to(ROOT))
+        try:
+            model_arg = str(model_path.resolve().relative_to(ROOT.resolve()))
+        except ValueError:
+            raise RuntimeError("Whisper model must be stored inside the project on Windows.") from None
+        wav = Path(source_arg)
         prefix = Path(directory) / "transcript"
         converted = not whisper_ready_wav(audio)
         if converted:
@@ -118,8 +137,9 @@ def transcribe(audio: Path, model: Path | None = None) -> dict:
             if not ffmpeg:
                 raise RuntimeError("ffmpeg is required to convert this audio format.")
             wav = Path(directory) / "input.wav"
-            _run([ffmpeg, "-nostdin", "-v", "error", "-i", str(audio), "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav)])
-        _run([executable, "-m", str(model_path), "-f", str(wav), "-l", "en", "-otxt", "-of", str(prefix), "-np", "-nt", "--no-gpu"])
+            _run([ffmpeg, "-nostdin", "-v", "error", "-i", source_arg, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav.relative_to(ROOT))], cwd=ROOT)
+        wav_arg = str(wav.relative_to(ROOT)) if wav.is_absolute() else str(wav)
+        _run([executable, "-m", model_arg, "-f", wav_arg, "-l", "en", "-otxt", "-of", str(prefix.relative_to(ROOT)), "-np", "-nt", "--no-gpu"], cwd=ROOT)
         transcript_path = prefix.with_suffix(".txt")
         if not transcript_path.is_file():
             raise RuntimeError("Whisper did not produce a transcript file")
@@ -159,7 +179,7 @@ def speech_smoke() -> dict:
     """Synthetic local audio test, with no microphone capture or speaker playback."""
     phrase = "Move left. Move right. Move up. Move down. Stop."
     with tempfile.TemporaryDirectory(prefix="so101-speech-test-") as directory:
-        audio = Path(directory) / "commands.aiff"
+        audio = Path(directory) / ("commands.wav" if os.name == "nt" else "commands.aiff")
         synthesize(phrase, audio)
         result = transcribe(audio)
     normalized = re.sub(r"[^a-z ]", " ", result["text"].lower())
