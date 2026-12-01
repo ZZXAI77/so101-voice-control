@@ -8,6 +8,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "build"))
 import seeed_team40_adapter as adapter
 import seeed_local_llm as local_llm
+import seeed_windows_tts as local_tts
 
 
 class SeeedAdapterTests(unittest.TestCase):
@@ -65,6 +66,10 @@ class LocalSelectorTests(unittest.TestCase):
         for text, expected in cases.items():
             with self.subTest(text=text):
                 self.assertEqual(local_llm.chat(text)["action"], expected)
+
+    def test_missing_windows_voice_does_not_block_action(self):
+        with mock.patch.object(local_tts.readiness, "synthesize", side_effect=RuntimeError("no voice")):
+            local_tts.speak("Continuing safely.")
 
 
 if __name__ == "__main__":
